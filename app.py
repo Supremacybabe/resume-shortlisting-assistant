@@ -39,7 +39,8 @@ def _cache_key(*parts) -> str:
 # --------------------------------------------------------------------------- #
 # Pipeline
 # --------------------------------------------------------------------------- #
-def run_pipeline(df, jd, min_exp, min_level, top_k, max_score, prompt_version, model):
+def run_pipeline(df, jd, min_exp, min_level, top_k, max_score, prompt_version, model,
+                 manual_must_have="", manual_nice_to_have=""):
     st.session_state.pop("result", None)
 
     api_key = get_secret("GROQ_API_KEY")
@@ -52,14 +53,29 @@ def run_pipeline(df, jd, min_exp, min_level, top_k, max_score, prompt_version, m
         st.error(str(e))
         return
 
-    client = Groq(api_key=api_key)
+    client = Groq(api_key=api_key) if api_key else None
 
-    try:
-        with st.spinner("Extracting skills from the job description..."):
-            skills = core.extract_jd_skills(client, model, jd)
-    except core.AIError as e:
-        st.error(f"Could not extract skills: {e}")
-        return
+    manual_must = core._clean_list([s for s in manual_must_have.split(";")])
+    manual_nice = core._clean_list([s for s in manual_nice_to_have.split(";")])
+    if manual_must:
+        skills = {"must_have": manual_must,
+                  "nice_to_have": [s for s in manual_nice
+                                   if core.norm_skill(s) not in {core.norm_skill(x) for x in manual_must}]}
+    else:
+        if client is None:
+            st.error("GROQ_API_KEY is missing. Add it to Streamlit Cloud secrets.")
+            return
+        jd_key = _cache_key("jd_skills", model, jd)
+        cached_skills = st.session_state.setdefault("jd_skill_cache", {})
+        try:
+            if jd_key not in cached_skills:
+                with st.spinner("Extracting skills from the job description..."):
+                    cached_skills[jd_key] = core.extract_jd_skills(client, model, jd)
+            skills = cached_skills[jd_key]
+        except core.AIError as e:
+            st.error(f"Could not extract skills: {e}")
+            st.info("Enter the must-have skills below, separated by semicolons, then click Shortlist candidates again.")
+            return
     if not skills["must_have"]:
         st.warning(
             "No clear must-have skills were found in this job description, so candidates cannot be "
@@ -81,22 +97,33 @@ def run_pipeline(df, jd, min_exp, min_level, top_k, max_score, prompt_version, m
     ).head(max_score)
 
     cache = st.session_state.setdefault("ai_cache", {})
-    rows, failures = [], []
-    bar = st.progress(0.0, text="Scoring candidates with AI...")
+    rows, failures, local_fallback = [], [], False
+    bar = st.progress(0.0, text="Scoring candidates...")
     for i, (_, row) in enumerate(to_score.iterrows(), start=1):
         key = _cache_key("score", model, prompt_version, skills, core.build_profile(row))
         try:
             if key not in cache:
+                if client is None:
+                    raise core.AIError("Groq API key is unavailable.", fatal=True)
                 cache[key] = core.score_candidate(client, model, skills, row, prompt_version)
             rows.append({"candidate_id": row["candidate_id"], **cache[key]})
         except core.AIError as e:
+            if e.fallback_allowed:
+                local_fallback = True
+                break
             failures.append((row["candidate_id"], str(e)))
             if e.fatal:
                 break
         bar.progress(i / len(to_score), text=f"Scored {i} of {len(to_score)}")
     bar.empty()
 
-    if not rows:
+    if local_fallback:
+        rows = [{"candidate_id": row["candidate_id"],
+                 **core.local_score_candidate(skills, row)}
+                for _, row in to_score.iterrows()]
+        st.warning("Groq rate limit reached. Results below use the transparent local fallback rubric, "
+                   "not AI-generated scores. Retry AI scoring after the quota resets.")
+    elif not rows:
         st.error("AI scoring failed for every candidate. " + (failures[0][1] if failures else ""))
         return
 
@@ -104,10 +131,16 @@ def run_pipeline(df, jd, min_exp, min_level, top_k, max_score, prompt_version, m
     ranked = core.rank_results(pd.DataFrame(rows).merge(to_score[cols], on="candidate_id"))
     ranked["justification"] = "Not shortlisted"
 
-    with st.spinner("Writing justifications for the shortlist..."):
+    with st.spinner("Writing justifications..."):
         for idx in ranked.head(top_k).index:
             row = ranked.loc[idx]
             res = {k: row[k] for k in ("score", "matched_skills", "missing_skills")}
+            if local_fallback:
+                ranked.at[idx, "justification"] = (
+                    f"Local rubric matched {len(res['matched_skills'])} listed JD skill(s).\n"
+                    f"Missing skills: {', '.join(res['missing_skills']) or 'none'}."
+                )
+                continue
             key = _cache_key("justify", model, res, core.build_profile(row))
             try:
                 if key not in cache:
@@ -119,6 +152,7 @@ def run_pipeline(df, jd, min_exp, min_level, top_k, max_score, prompt_version, m
     st.session_state["result"] = {
         "ranked": ranked, "skills": skills, "stats": stats, "failures": failures,
         "top_k": top_k, "model": model, "prompt_version": prompt_version,
+        "local_fallback": local_fallback,
     }
 
 
@@ -277,9 +311,14 @@ st.dataframe(df, hide_index=True)
 
 st.subheader("2. Job description")
 jd = st.text_area("Paste the job description", value=SAMPLE_JD, height=180)
+with st.expander("Manual JD skills (use if Groq quota is temporarily unavailable)"):
+    st.caption("Enter skill names separated by semicolons. Must-have is required for manual mode.")
+    manual_must_have = st.text_input("Must-have skills", placeholder="Python; SQL; Pandas; Machine Learning; Statistics")
+    manual_nice_to_have = st.text_input("Nice-to-have skills", placeholder="Scikit-learn; TensorFlow; NLP")
 
 if st.button("Shortlist candidates", type="primary"):
-    run_pipeline(df, jd, min_exp, core.DEGREE_OPTIONS[min_degree], top_k, max_score, prompt_version, model)
+    run_pipeline(df, jd, min_exp, core.DEGREE_OPTIONS[min_degree], top_k, max_score,
+                 prompt_version, model, manual_must_have, manual_nice_to_have)
 
 if "result" in st.session_state:
     render_results(st.session_state["result"])
