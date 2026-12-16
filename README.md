@@ -2,7 +2,7 @@
 
 A Streamlit + Groq + pandas mini-project that ranks anonymised, synthetic candidate profiles against a job description and explains the evidence behind each match.
 
-**Live app:** Not deployed yet. Deploy this repository to Streamlit Community Cloud and add the Groq API key as an app secret.
+**Live app:** https://resume-shortlisting-assistant-9tnis6nhxscsnjbnftryof.streamlit.app/ (Streamlit Community Cloud). Add `GROQ_API_KEY` in app Secrets for live AI scoring.
 
 ## 1. Problem and dataset
 The app helps demonstrate a structured, explainable shortlisting workflow. It is a classroom decision-support prototype, not an automated hiring system.
