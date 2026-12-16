@@ -167,7 +167,7 @@ def render_results(res):
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Candidates in file", stats["total"])
     c2.metric("Passed hard filters", stats["passed"])
-    c3.metric("Scored by AI", len(ranked))
+    c3.metric("Scored by local fallback" if res.get("local_fallback") else "Scored by AI", len(ranked))
     c4.metric("Average score", f"{ranked['score'].mean():.1f}")
 
     st.markdown(
@@ -286,7 +286,7 @@ with st.sidebar:
     min_degree = st.selectbox("Minimum degree", list(core.DEGREE_OPTIONS))
     st.subheader("Shortlist")
     top_k = st.slider("Candidates to shortlist", 1, 15, 5)
-    max_score = st.slider("Max candidates to score with AI", 5, 40, 20)
+    max_score = st.slider("Maximum candidates to score", 5, 40, 20)
     st.info(
         "Scores use skills, experience, projects and certifications only. "
         "**Final hiring decisions stay with a human.**"
