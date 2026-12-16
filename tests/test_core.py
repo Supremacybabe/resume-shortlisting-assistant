@@ -55,6 +55,7 @@ def test_duplicate_candidate_ids_rejected():
 @pytest.mark.parametrize("bad_value", ["-1", "not-a-number", None])
 def test_invalid_experience_rejected(bad_value):
     df = sample_df()
+    df["experience_years"] = df["experience_years"].astype(object)
     df.loc[0, "experience_years"] = bad_value
     with pytest.raises(core.ValidationError, match="experience_years"):
         core.validate_dataframe(df)
