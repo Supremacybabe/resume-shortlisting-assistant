@@ -52,9 +52,10 @@ class ValidationError(Exception):
 class AIError(Exception):
     """The Groq call failed or returned unusable output."""
 
-    def __init__(self, message: str, fatal: bool = False):
+    def __init__(self, message: str, fatal: bool = False, fallback_allowed: bool = False):
         super().__init__(message)
-        self.fatal = fatal  # True -> retrying other candidates is pointless (e.g. bad API key)
+        self.fatal = fatal
+        self.fallback_allowed = fallback_allowed  # True only for temporary quota/rate-limit failures
 
 
 # --------------------------------------------------------------------------- #
@@ -272,9 +273,13 @@ def _call_json(client, model: str, prompt: str, max_tokens: int = 2000, retries:
             return _parse_json(resp.choices[0].message.content or "")
         except groq.AuthenticationError as e:
             raise AIError("Groq rejected the API key. Check GROQ_API_KEY in your secrets.", fatal=True) from e
-        except groq.RateLimitError:
-            last = "rate limit reached"
-            time.sleep(4 * 2 ** attempt)
+        except groq.RateLimitError as e:
+            # Retrying immediately usually consumes time without clearing provider quotas.
+            raise AIError(
+                "Groq rate limit reached. Wait for the quota window to reset, or use the "
+                "built-in local scoring fallback. Check Groq Console for your RPM/TPM limits.",
+                fatal=True, fallback_allowed=True
+            ) from e
         except groq.APIConnectionError:  # includes timeouts
             last = "could not reach the Groq API"
             time.sleep(2 * (attempt + 1))
@@ -380,6 +385,35 @@ def justify_candidate(client, model: str, row, result: dict) -> str:
     if not l1 or not l2:
         raise AIError("The AI did not return a 2-line justification.")
     return f"{l1}\n{l2}"
+
+
+def local_score_candidate(jd_skills: dict, row) -> dict:
+    """Transparent offline fallback using the v2 rubric; no external API call."""
+    must = jd_skills.get("must_have", [])
+    nice = jd_skills.get("nice_to_have", [])
+    profile_parts = [
+        str(row.get("skills", "")), str(row.get("projects", "")),
+        str(row.get("certifications", "")),
+    ]
+    profile = norm_skill(" ".join(profile_parts))
+    matched = [s for s in must + nice if norm_skill(s) and norm_skill(s) in profile]
+    must_hits = sum(norm_skill(s) in profile for s in must)
+    nice_hits = sum(norm_skill(s) in profile for s in nice)
+    must_points = 55 * must_hits / len(must) if must else 0
+    nice_points = 15 * nice_hits / len(nice) if nice else 0
+    projects = str(row.get("projects", "")).strip()
+    certs = str(row.get("certifications", "")).strip()
+    experience = max(0.0, float(row.get("experience_years", 0) or 0))
+    project_points = 15 if projects else 0
+    experience_points = 10 * min(experience / 3.0, 1.0)
+    certification_points = 5 if certs else 0
+    score = int(round(min(100, must_points + nice_points + project_points
+                          + experience_points + certification_points)))
+    return {
+        "score": score,
+        "matched_skills": matched,
+        "missing_skills": [s for s in must + nice if s not in matched],
+    }
 
 
 def stability_check(client, model, jd_skills, row, prompt_version="v1", runs: int = 2) -> dict:
