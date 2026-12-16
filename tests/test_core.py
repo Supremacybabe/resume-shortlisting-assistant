@@ -1,7 +1,9 @@
 """Offline unit tests for the Resume Shortlisting Assistant."""
 import json
 from io import StringIO
-from types import SimpleNamespace
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pandas as pd
 import pytest
