@@ -391,20 +391,28 @@ def local_score_candidate(jd_skills: dict, row) -> dict:
     """Transparent offline fallback using the v2 rubric; no external API call."""
     must = jd_skills.get("must_have", [])
     nice = jd_skills.get("nice_to_have", [])
-    profile_parts = [
-        str(row.get("skills", "")), str(row.get("projects", "")),
-        str(row.get("certifications", "")),
-    ]
-    profile = norm_skill(" ".join(profile_parts))
-    matched = [s for s in must + nice if norm_skill(s) and norm_skill(s) in profile]
-    must_hits = sum(norm_skill(s) in profile for s in must)
-    nice_hits = sum(norm_skill(s) in profile for s in nice)
+    skills_text = norm_skill(str(row.get("skills", "")))
+    projects_text = norm_skill(str(row.get("projects", "")))
+    certs_text = norm_skill(str(row.get("certifications", "")))
+
+    def contains_skill(text: str, skill: str) -> bool:
+        # Match whole phrases, avoiding accidental matches such as "R" in "Java".
+        return bool(skill and re.search(r"(?<![a-z0-9])" + re.escape(norm_skill(skill))
+                                        + r"(?![a-z0-9])", text))
+
+    all_skills = must + nice
+    matched = [s for s in all_skills
+               if contains_skill(skills_text + " " + projects_text + " " + certs_text, s)]
+    must_hits = sum(contains_skill(skills_text + " " + projects_text + " " + certs_text, s)
+                    for s in must)
+    nice_hits = sum(contains_skill(skills_text + " " + projects_text + " " + certs_text, s)
+                    for s in nice)
     must_points = 55 * must_hits / len(must) if must else 0
     nice_points = 15 * nice_hits / len(nice) if nice else 0
-    projects = str(row.get("projects", "")).strip()
-    certs = str(row.get("certifications", "")).strip()
+    projects = [s for s in all_skills if contains_skill(projects_text, s)]
+    certs = [s for s in all_skills if contains_skill(certs_text, s)]
     experience = max(0.0, float(row.get("experience_years", 0) or 0))
-    project_points = 15 if projects else 0
+    project_points = 15 * len(projects) / len(all_skills) if all_skills else 0
     experience_points = 10 * min(experience / 3.0, 1.0)
     certification_points = 5 if certs else 0
     score = int(round(min(100, must_points + nice_points + project_points
