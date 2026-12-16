@@ -212,3 +212,20 @@ def test_profile_prompt_payload_excludes_candidate_id_and_degree():
     assert "A1" not in payload
     assert "B.Tech" not in payload
     assert "Python" in payload and "2 years" in payload
+
+
+def test_local_score_candidate_uses_only_listed_skills_and_local_rubric():
+    row = core.validate_dataframe(sample_df()).iloc[0]
+    out = core.local_score_candidate(
+        {"must_have":["Python","SQL"],"nice_to_have":["Docker"]}, row
+    )
+    assert out["matched_skills"] == ["Python","SQL"]
+    assert out["missing_skills"] == ["Docker"]
+    assert isinstance(out["score"], int)
+    assert 0 <= out["score"] <= 100
+
+
+def test_local_score_candidate_is_deterministic():
+    row = core.validate_dataframe(sample_df()).iloc[0]
+    skills = {"must_have":["Python","SQL"],"nice_to_have":["Docker"]}
+    assert core.local_score_candidate(skills, row) == core.local_score_candidate(skills, row)
