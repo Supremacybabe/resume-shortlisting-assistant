@@ -8,7 +8,7 @@ Default model configured in `core.py`: `openai/gpt-oss-120b`.
 
 Command: `pytest -v` (no API key required)
 
-Status: **Not executed in this editing session.** The repository includes `tests/test_core.py`; run the command locally or use the GitHub Actions workflow and record the actual pass/fail count here.
+Status: **PASS — 43 passed in 0.50s** on 2026-12-16 using GitHub Actions (Python 3.11; `pytest -q`; no Groq API key required). Run details: https://github.com/Supremacybabe/resume-shortlisting-assistant/actions/runs/49727963146.
 
 Coverage includes CSV empty/header-only cases, missing columns, personal-attribute refusal, duplicate IDs, invalid experience, extra columns, degree mapping, hard filters, keyword coverage, deterministic ranking, short/long JD handling, JSON parsing, JD skill extraction schema, invented-skill filtering, score bounds, two-line justifications, identical profiles and candidate-payload minimisation.
 
